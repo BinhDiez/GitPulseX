@@ -40,7 +40,7 @@ from PySide6.QtGui import (
 
 APP_NAME = "GitPulseX"
 APP_AUTHOR = "BinhDiez"
-APP_VERSION = "2.0"
+APP_VERSION = "2.1.0"
 APP_WINDOW_TITLE = f"{APP_NAME} v{APP_VERSION}"
 
 APP_GITHUB_OWNER = "BinhDiez"
@@ -287,30 +287,34 @@ def _version_is_newer(latest: str, current: str) -> bool:
 def get_app_paths() -> dict:
     is_frozen = getattr(sys, "frozen", False)
     env_data_dir = os.environ.get("GITPULSEX_DATA_DIR", "").strip()
+
+    # Bundle-Verzeichnis (für Assets + Lizenzen via datas)
+    bundle_dir = Path(getattr(sys, "_MEIPASS", SCRIPT_DIR)) if is_frozen else SCRIPT_DIR
+
     if env_data_dir:
         base = Path(env_data_dir).expanduser().resolve()
-        assets_dir = (Path(getattr(sys, "_MEIPASS", SCRIPT_DIR)) / ASSETS_DIR_NAME
-                      if is_frozen else SCRIPT_DIR / ASSETS_DIR_NAME)
     elif is_frozen:
         base = Path(user_data_path(APP_NAME, APP_AUTHOR))
-        assets_dir = Path(getattr(sys, "_MEIPASS", SCRIPT_DIR)) / ASSETS_DIR_NAME
     else:
         base = SCRIPT_DIR
-        assets_dir = SCRIPT_DIR / ASSETS_DIR_NAME
 
     paths = {
-        "base": base,
-        "logs": base / LOG_DIR_NAME,
-        "settings": base / SETTINGS_DIR_NAME,
+        "base":       base,
+        "logs":       base / LOG_DIR_NAME,
+        "settings":   base / SETTINGS_DIR_NAME,
         "statistics": base / STATISTICS_DIR_NAME,
-        "assets": assets_dir,
-        "is_frozen": is_frozen,
+        "assets":     bundle_dir / ASSETS_DIR_NAME,
+        "licenses":   bundle_dir / "licenses",   # ★ NEU
+        "is_frozen":  is_frozen,
     }
-    for key in ("logs", "settings", "statistics", "assets"):
+
+    # Beschreibbare Ordner anlegen (assets/licenses sind im Bundle read-only)
+    for key in ("logs", "settings", "statistics"):
         try:
             paths[key].mkdir(parents=True, exist_ok=True)
         except Exception as e:
             print(f"⚠️  Ordner '{paths[key]}' konnte nicht angelegt werden: {e}")
+
     return paths
 
 
@@ -2959,8 +2963,10 @@ def ask_save_location(config) -> Optional[Path]:
     raw = Path(config.output_file)
     if raw.is_absolute():
         return raw.parent
+
     statistics_dir = APP_PATHS["statistics"]
     downloads_dir = get_downloads_dir()
+
     if config.save_location in ("statistics", "script"):
         return statistics_dir
     if config.save_location == "downloads":
@@ -2981,21 +2987,34 @@ def ask_save_location(config) -> Optional[Path]:
         f"jederzeit änderbar in <code>settings/github_stats_config.json</code>."
         "</div></div>")
 
+    dialog_ref = [None]
+    def _on_info_clicked():
+        show_info_dialog(dialog_ref[0], None)
+
     dialog = myUniversalDialog(
         None, "Speicherort wählen", info_html,
-        buttons=[("Statistik-Ordner", "primary", "statistics"),
-                 ("Downloads-Ordner", "success", "downloads"),
-                 ("Abbrechen", "danger", "cancel")],
+        buttons=add_info_button([
+            ("Statistik-Ordner", "primary", "statistics"),
+            ("Downloads-Ordner", "success", "downloads"),
+            ("Abbrechen", "danger", "cancel"),
+        ]),
         icon_type="", text_alignment=Qt.AlignLeft,
-        input_fields=[{"type": "combobox", "name": "remember",
-                       "label": "Für zukünftige Starts merken?",
-                       "items": ["Nein, jedes Mal fragen", "Ja, Auswahl merken"],
-                       "default": "Ja, Auswahl merken"}],
-        default_button="statistics")
+        input_fields=[{
+            "type": "combobox", "name": "remember",
+            "label": "Für zukünftige Starts merken?",
+            "items": ["Nein, jedes Mal fragen", "Ja, Auswahl merken"],
+            "default": "Ja, Auswahl merken",
+        }],
+        default_button="statistics",
+        action_callbacks={"info": _on_info_clicked},
+    )
+    dialog_ref[0] = dialog
     dialog.exec()
+
     result = dialog.result_value
     if result in ("cancel", None):
         return None
+
     remember = (dialog.get_input_value("remember") or "").startswith("Ja")
     target = downloads_dir if result == "downloads" else statistics_dir
     chosen = "downloads" if result == "downloads" else "statistics"
@@ -3015,18 +3034,30 @@ def ask_username_dialog(parent=None, initial: str = "",
         "Der Name wird <b>live gegen GitHub geprüft</b>.<br>"
         "Bitte vollständig eingeben, nicht nur einzelne Buchstaben.<br>"
         "Beispiel: <code>BinhDiez</code></p></div>")
+
     while True:
+        # Info-Callback (late-binding auf 'dialog')
+        def _on_info_clicked():
+            show_info_dialog(dialog, None)
+
         dialog = myUniversalDialog(
             parent, title, info_html,
-            buttons=add_settings_button([("OK", "primary", "accept"),
-                                         ("Abbrechen", "danger", "cancel")]),
+            buttons=add_help_buttons([
+                ("OK", "primary", "accept"),
+                ("Abbrechen", "danger", "cancel"),
+            ]),
             icon_type="", text_alignment=Qt.AlignLeft,
-            input_fields=[{"type": "text", "name": "username",
-                           "label": "GitHub-Benutzername:",
-                           "default": initial, "placeholder": "z.B. BinhDiez"}],
-            default_button="accept")
+            input_fields=[{
+                "type": "text", "name": "username",
+                "label": "GitHub-Benutzername:",
+                "default": initial, "placeholder": "z.B. BinhDiez",
+            }],
+            default_button="accept",
+            action_callbacks={"info": _on_info_clicked},
+        )
         dialog.exec()
         result = dialog.result_value
+
         if result == "settings":
             if config is not None:
                 if show_settings_dialog(parent, config):
@@ -3034,8 +3065,10 @@ def ask_username_dialog(parent=None, initial: str = "",
                                         "Die Einstellungen wurden gespeichert.",
                                         config=None)
             continue
+
         if result != "accept":
             return None
+
         val = (dialog.get_input_value("username") or "").strip()
         if len(val) < 2:
             show_error_dialog(parent, "Ungültiger Benutzername",
@@ -3050,6 +3083,7 @@ def ask_username_dialog(parent=None, initial: str = "",
                               "Bindestriche enthalten.")
             initial = val
             continue
+
         exists, api_error = run_with_busy_dialog(
             parent, f"Prüfe Benutzer '{val}' bei GitHub",
             lambda v=val: check_github_user_exists(v))
@@ -3057,7 +3091,8 @@ def ask_username_dialog(parent=None, initial: str = "",
             if not show_confirm_dialog(
                     parent, "GitHub nicht erreichbar",
                     f"Der Benutzer <b>'{val}'</b> konnte nicht live geprüft werden "
-                    f"({api_error}).<br><br>Möchten Sie trotzdem fortfahren?", config=config):
+                    f"({api_error}).<br><br>Möchten Sie trotzdem fortfahren?",
+                    config=config):
                 initial = val
                 continue
         elif not exists:
@@ -3074,37 +3109,53 @@ def ask_user_selection(parent=None, users: Optional[List[str]] = None,
     users = list(users or [])
     items = users + ["➕ Anderen Benutzer eingeben…"]
     default = preselect if preselect in users else items[0]
+
     while True:
+        def _on_info_clicked():
+            show_info_dialog(dialog, None)
+
         dialog = myUniversalDialog(
             parent, "Benutzer auswählen",
             f"Es sind <b>{len(users)}</b> Benutzer gespeichert.<br>"
             "Bitte wählen Sie den gewünschten Benutzer:",
-            buttons=add_settings_button([("OK", "primary", "accept"),
-                                         ("Abbrechen", "danger", "cancel")]),
+            buttons=add_help_buttons([
+                ("OK", "primary", "accept"),
+                ("Abbrechen", "danger", "cancel"),
+            ]),
             icon_type="", text_alignment=Qt.AlignLeft,
-            input_fields=[{"type": "combobox", "name": "user",
-                           "label": "Benutzer:", "items": items, "default": default}],
-            default_button="accept")
+            input_fields=[{
+                "type": "combobox", "name": "user",
+                "label": "Benutzer:", "items": items, "default": default,
+            }],
+            default_button="accept",
+            action_callbacks={"info": _on_info_clicked},
+        )
         dialog.exec()
         result = dialog.result_value
+
         if result == "settings":
             if config is not None:
                 if show_settings_dialog(parent, config):
                     show_confirm_dialog(parent, "Einstellungen gespeichert",
-                                        "Die Einstellungen wurden gespeichert.", config=None)
+                                        "Die Einstellungen wurden gespeichert.",
+                                        config=None)
             continue
+
         if result != "accept":
             return None
+
         selected = dialog.get_input_value("user") or ""
         if selected == "➕ Anderen Benutzer eingeben…":
-            return ask_username_dialog(parent, "", "Neuen Benutzer hinzufügen",
-                                       "Bitte neuen GitHub-Benutzernamen eingeben:")
+            return ask_username_dialog(
+                parent, "", "Neuen Benutzer hinzufügen",
+                "Bitte neuen GitHub-Benutzernamen eingeben:")
         return selected
 
 
 def ask_token_dialog(parent=None, rate_limit_warning: bool = False,
                      initial_token: str = "", existing_token_valid: bool = False,
                      existing_token_user: str = "") -> Optional[str]:
+
     warning_block = ""
     if rate_limit_warning:
         warning_block = (
@@ -3113,17 +3164,19 @@ def ask_token_dialog(parent=None, rate_limit_warning: bool = False,
             "<b style='color:#FFB74D;'>⚠️ Rate-Limit erreicht!</b><br>"
             "<span style='color:#FFFFFF; font-size:13px;'>Ohne gültigen Token wird "
             "die Analyse <b>fehlschlagen</b>.</span></div>")
+
     if existing_token_valid:
         status_block = (
             "<div style='background-color:#0D2C0D; border-left:4px solid #4CAF50; "
             "padding:10px; margin-bottom:12px; border-radius:4px;'>"
             "<b style='color:#81C784;'>✅ Gültiger Token vorhanden</b><br>"
             f"<span style='color:#FFFFFF; font-size:13px;'>Gespeichert für Benutzer "
-            f"<b>{existing_token_user}</b>.<br>Du kannst ihn behalten oder einen neuen "
-            "eingeben.</span></div>")
+            f"<b>{existing_token_user}</b>.<br>Du kannst ihn behalten oder einen "
+            f"neuen eingeben.</span></div>")
     else:
         status_block = ("<p>Ohne Token erlaubt GitHub nur <b>60 Anfragen/Stunde</b>.<br>"
                         "Mit Token sind es <b>5.000 Anfragen/Stunde</b>.</p>")
+
     info_html = (
         "<div style='text-align:left; font-size:14px; line-height:1.6;'>"
         + warning_block + status_block +
@@ -3134,28 +3187,41 @@ def ask_token_dialog(parent=None, rate_limit_warning: bool = False,
         "Repos)</small></p><p style='color:#B0B0B0; font-size:12px;'>"
         "Der Token wird lokal in <code>github_tokens.json</code> gespeichert "
         "(Klartext!) und automatisch gelöscht, wenn er ungültig wird.</p></div>")
+
+    # Info-Callback mit late-binding
+    dialog_ref = [None]
+    def _on_info_clicked():
+        show_info_dialog(dialog_ref[0], None)
+
     if existing_token_valid and not rate_limit_warning:
-        buttons = [("Behalten & fortfahren", "success", "keep_token"),
-                   ("Neuen Token eingeben", "primary", "accept"),
-                   ("Token löschen", "danger", "delete_token"),
-                   ("Abbrechen", "danger", "cancel")]
+        buttons = add_info_button([
+            ("Behalten & fortfahren", "success", "keep_token"),
+            ("Neuen Token eingeben", "primary", "accept"),
+            ("Token löschen", "danger", "delete_token"),
+            ("Abbrechen", "danger", "cancel"),
+        ])
         icon, default_btn = "success", "keep_token"
     elif rate_limit_warning:
-        buttons = [("Token eingeben", "success", "accept"),
-                   ("Trotzdem ohne Token", "danger", "no_token"),
-                   ("Abbrechen", "danger", "cancel")]
+        buttons = add_info_button([
+            ("Token eingeben", "success", "accept"),
+            ("Trotzdem ohne Token", "danger", "no_token"),
+            ("Abbrechen", "danger", "cancel"),
+        ])
         icon, default_btn = "warning", "accept"
     else:
-        buttons = [("Token eingeben", "success", "accept"),
-                   ("Ohne Token fortfahren", "warning", "no_token"),
-                   ("Abbrechen", "danger", "cancel")]
+        buttons = add_info_button([
+            ("Token eingeben", "success", "accept"),
+            ("Ohne Token fortfahren", "warning", "no_token"),
+            ("Abbrechen", "danger", "cancel"),
+        ])
         icon, default_btn = "info", "accept"
 
     def _on_token_field_changed(text: str):
         if not hasattr(_on_token_field_changed, "_btn"):
             return
         btn = _on_token_field_changed._btn
-        new_text = ("Behalten & fortfahren" if text.strip() else "Ohne Token fortfahren")
+        new_text = ("Behalten & fortfahren" if text.strip()
+                    else "Ohne Token fortfahren")
         if btn.text() != new_text:
             btn.setText(new_text)
             fm = QFontMetrics(btn.font())
@@ -3167,10 +3233,17 @@ def ask_token_dialog(parent=None, rate_limit_warning: bool = False,
     dialog = myUniversalDialog(
         parent, "GitHub Token", info_html, buttons=buttons, icon_type=icon,
         text_alignment=Qt.AlignLeft,
-        input_fields=[{"type": "text", "name": "token", "label": "GitHub Token:",
-                       "default": initial_token,
-                       "placeholder": "ghp_… (leer lassen = ohne Token)"}],
-        default_button=default_btn, field_changed_callbacks=field_callbacks)
+        input_fields=[{
+            "type": "text", "name": "token",
+            "label": "GitHub Token:",
+            "default": initial_token,
+            "placeholder": "ghp_… (leer lassen = ohne Token)",
+        }],
+        default_button=default_btn,
+        field_changed_callbacks=field_callbacks,
+        action_callbacks={"info": _on_info_clicked},
+    )
+    dialog_ref[0] = dialog
 
     if use_callbacks:
         for btn in dialog.button_widgets:
@@ -3179,16 +3252,8 @@ def ask_token_dialog(parent=None, rate_limit_warning: bool = False,
                 _on_token_field_changed(initial_token)
                 break
 
-        def _keep_or_no_token():
-            if (dialog.get_input_value("token") or "").strip():
-                dialog.result_value = "keep_token"
-            else:
-                dialog.result_value = "no_token"
-            dialog.accept()
-
-        dialog.action_callbacks["keep_token"] = _keep_or_no_token
-
     dialog.exec()
+
     rv = dialog.result_value
     if rv == "cancel":
         return None
@@ -3243,7 +3308,18 @@ def show_confirm_dialog(parent, title: str, message: str,
         return dialog.result_value == "yes"
 
 
+_RELEASE_INFO_CACHE = None   # wird in main() gesetzt
+
+
 def show_info_dialog(parent, release_info: Optional[dict] = None):
+    """
+    Info-Dialog mit vollständiger Lizenz-Übersicht.
+    Nutzt automatisch den Release-Cache aus main(), wenn kein
+    release_info übergeben wurde (z. B. aus einem Startup-Dialog).
+    """
+    if release_info is None:
+        release_info = _RELEASE_INFO_CACHE
+
     update_block = ""
     if release_info and release_info.get("is_newer"):
         new_tag = release_info["tag"]
@@ -3254,8 +3330,44 @@ def show_info_dialog(parent, release_info: Optional[dict] = None):
             "padding:12px; margin:12px 0; border-radius:4px;'>"
             "<b style='color:#81C784;'>🎉 Neues Release verfügbar!</b><br>"
             f"<span style='color:#FFFFFF; font-size:13px;'>Version <b>{new_tag}</b> "
-            f"ist seit {published} verfügbar.<br><a href='{new_url}' "
-            f"style='color:#4FC3F7;'>→ Zum Release auf GitHub</a></span></div>")
+            f"ist seit {published} verfügbar.<br>"
+            f"<a href='{new_url}' style='color:#4FC3F7;'>→ Zum Release auf GitHub</a>"
+            f"</span></div>")
+
+    # ---- Lizenz-Block ----
+    license_block = (
+        "<div style='background-color:#0D1A26; border-left:4px solid #4FC3F7; "
+        "padding:12px; margin:12px 0; border-radius:4px; font-size:12px;'>"
+        "<b style='color:#4FC3F7;'>📚 Verwendete Bibliotheken und Lizenzen</b>"
+        "<table style='width:100%; border-collapse:collapse; margin-top:8px;' cellpadding='4'>"
+        "<tr style='border-bottom:1px solid #333;'>"
+        "<th style='text-align:left; color:#B0B0B0; font-weight:normal; padding-bottom:4px;'>Bibliothek</th>"
+        "<th style='text-align:left; color:#B0B0B0; font-weight:normal; padding-bottom:4px;'>Zweck</th>"
+        "<th style='text-align:left; color:#B0B0B0; font-weight:normal; padding-bottom:4px;'>Lizenz</th>"
+        "</tr>"
+        "<tr><td style='padding:3px 0;'><b>PySide6 / Qt</b></td>"
+        "<td style='padding:3px 0;'>GUI-Framework (Qt for Python)</td>"
+        "<td style='padding:3px 0; color:#4FC3F7;'>LGPLv3</td></tr>"
+        "<tr><td style='padding:3px 0;'><b>requests</b></td>"
+        "<td style='padding:3px 0;'>HTTP-Client</td>"
+        "<td style='padding:3px 0; color:#4FC3F7;'>Apache 2.0</td></tr>"
+        "<tr><td style='padding:3px 0;'><b>platformdirs</b></td>"
+        "<td style='padding:3px 0;'>Plattform-Pfade</td>"
+        "<td style='padding:3px 0; color:#4FC3F7;'>MIT</td></tr>"
+        "</table>"
+        "<p style='margin-top:10px; color:#B0B0B0; font-size:11px;'>"
+        "Vollständige Lizenztexte liegen im Ordner "
+        "<code style='color:#4FC3F7;'>licenses/</code>:<br>"
+        "&nbsp;&nbsp;• <code>LICENSE</code> – MIT-Lizenz dieses Projekts<br>"
+        "&nbsp;&nbsp;• <code>LGPL-3.0.txt</code> – LGPLv3 (PySide6/Qt)<br>"
+        "&nbsp;&nbsp;• <code>Apache-2.0.txt</code> – Apache 2.0 (requests)<br>"
+        "&nbsp;&nbsp;• <code>THIRD_PARTY_NOTICES.md</code> – Übersicht aller Drittanbieter<br><br>"
+        "<i>PySide6 wird dynamisch zur Laufzeit geladen (LGPLv3-konform). "
+        "Der Quellcode ist öffentlich auf "
+        "<a href='https://code.qt.io/cgit/pyside/pyside-setup.git/' "
+        "style='color:#4FC3F7;'>code.qt.io</a> verfügbar.</i>"
+        "</p></div>")
+
     info_html = (
         "<div style='text-align:left; font-size:14px; line-height:1.7;'>"
         f"<p style='font-size:18px;'><b>{APP_NAME}</b> "
@@ -3268,16 +3380,35 @@ def show_info_dialog(parent, release_info: Optional[dict] = None):
         f"{APP_GITHUB_URL}</a></p>"
         "<p style='color:#B0B0B0; font-size:12px;'>Bugs & Feature-Wünsche bitte "
         "als Issue auf GitHub melden.<br>Pull Requests sind willkommen.</p>"
-        + update_block +
-        "<hr style='border:none; border-top:1px solid #333; margin:12px 0;'>"
-        "<p style='color:#B0B0B0; font-size:12px;'><b>Verwendete Bibliotheken:</b><br>"
-        "• <b>PySide6</b> – GUI-Framework (LGPLv3)<br>"
-        "• <b>requests</b> – HTTP-Client<br>"
-        "• <b>platformdirs</b> – Plattform-Pfade</p></div>")
+        + update_block + license_block +
+        "</div>")
+
+    buttons = [
+        ("OK", "primary", "accept"),
+        ("Lizenzen öffnen", "primary", "open_licenses"),
+    ]
+
     dialog = myUniversalDialog(parent, f"Über {APP_NAME}", info_html,
-                               buttons=[("OK", "primary", "accept")],
+                               buttons=buttons,
                                icon_type="", text_alignment=Qt.AlignLeft)
     dialog.exec()
+
+    # "Lizenzen öffnen"-Button
+    if dialog.result_value == "open_licenses":
+        licenses_dir = APP_PATHS.get("licenses")
+        if licenses_dir is None:
+            # Fallback, falls get_app_paths noch nicht angepasst
+            bundle = Path(getattr(sys, "_MEIPASS", APP_PATHS["base"])) \
+                     if APP_PATHS.get("is_frozen") else APP_PATHS["base"]
+            licenses_dir = bundle / "licenses"
+
+        if licenses_dir.exists():
+            try:
+                open_directory(licenses_dir)
+            except Exception as e:
+                print(f"⚠️  Lizenzen-Ordner konnte nicht geöffnet werden: {e}")
+        else:
+            print(f"⚠️  Lizenzen-Ordner nicht gefunden: {licenses_dir}")
 
 
 def show_settings_dialog(parent, config: Config) -> bool:
@@ -3379,6 +3510,25 @@ def show_settings_dialog(parent, config: Config) -> bool:
         pass
     return True
 
+def add_help_buttons(buttons):
+    """Fügt 'Info'- und 'Einstellungen'-Buttons vor 'cancel' ein."""
+    new_buttons = list(buttons or [])
+    insert_at = len(new_buttons)
+    if new_buttons and len(new_buttons[-1]) >= 3 and new_buttons[-1][2] == "cancel":
+        insert_at = len(new_buttons) - 1
+    new_buttons.insert(insert_at, ("Einstellungen", "primary", "settings"))
+    new_buttons.insert(insert_at, ("Info", "primary", "info"))
+    return new_buttons
+
+
+def add_info_button(buttons):
+    """Fügt einen 'Info'-Button vor 'cancel' ein (ohne Einstellungen)."""
+    new_buttons = list(buttons or [])
+    insert_at = len(new_buttons)
+    if new_buttons and len(new_buttons[-1]) >= 3 and new_buttons[-1][2] == "cancel":
+        insert_at = len(new_buttons) - 1
+    new_buttons.insert(insert_at, ("Info", "primary", "info"))
+    return new_buttons
 
 def add_settings_button(buttons):
     new_buttons = list(buttons or [])
@@ -3439,12 +3589,14 @@ def main():
     user_mgr = UserManager()
     token_mgr = TokenManager()
 
+    global _RELEASE_INFO_CACHE
     release_info = None
     try:
         release_info = check_latest_release(APP_VERSION)
+        _RELEASE_INFO_CACHE = release_info   # ★ NEU: auch für Startup-Dialoge
         if release_info and release_info.get("is_newer"):
             print(f"🎉 Neues Release verfügbar: {release_info['tag']} "
-                  f"(aktuell: v{APP_VERSION})")
+                f"(aktuell: v{APP_VERSION})")
     except Exception:
         pass
 
