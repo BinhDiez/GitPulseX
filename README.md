@@ -414,7 +414,7 @@ Full license text: https://www.gnu.org/licenses/gpl-3.0.html
 
 ## 🙏 Danksagungen
 
-- **[PyQt5](https://pypi.org/project/PyQt5/)** – GUI-Framework
+- Qt / PySide6 — Die Qt-Bibliotheken bilden das Rückgrat der gesamten Oberfläche. Besonderer Dank an The Qt Company und die Qt for Python-Community, die PySide6 unter LGPLv3 verfügbar machen und damit eine MIT-kompatible Lizenzierung ermöglichen.
 - **[requests](https://requests.readthedocs.io/)** – HTTP-Client
 - **[platformdirs](https://pypi.org/project/platformdirs/)** – Plattform-Pfade
 - **[PyInstaller](https://pyinstaller.org/)** – App-Packaging
