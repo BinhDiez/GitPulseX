@@ -485,7 +485,7 @@ xattr -d com.apple.quarantine '/Users/username/Downloads/GitPulseX.app'
 |--------|-----------------|
 | `_macOS_arm64` | 🍎 Apple Silicon (M1–M4) |
 | `_macOS_x86_64` | 🍎 Intel Macs |
-| `_windows_x64` | 🪟 Windows 64 Bit |
+| `_windows_x86_64` | 🪟 Windows 64 Bit |
 
 > Windows on ARM wird derzeit nicht unterstützt / not supported
 
